@@ -7,8 +7,13 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: 'http://127.0.0.1:8000',
         changeOrigin: true,
+      },
+      '/yht-api': {
+        target: 'http://172.18.2.21:30055',
+        changeOrigin: true,
+        rewrite: (path: string) => path.replace(/^\/yht-api/, ''),
       },
     },
   },

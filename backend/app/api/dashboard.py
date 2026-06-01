@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, text, literal_column
-from typing import List
+from sqlalchemy import select, func, and_, literal_column
 from datetime import datetime, timedelta
 from ..database import get_db
 from ..models.server import Server, ServerStatus
@@ -141,18 +140,24 @@ async def get_usage_trend(
     current_user = Depends(get_current_user)
 ):
     since = datetime.utcnow() - timedelta(days=days)
+    dialect_name = db.bind.dialect.name if db.bind else ""
+
+    if dialect_name == "sqlite":
+        hour_bucket = func.strftime('%Y-%m-%d %H:00:00', GPUMetric.time)
+    else:
+        hour_bucket = literal_column("date_trunc('hour', gpu_metrics.time)")
 
     result = await db.execute(
         select(
-            literal_column("date_trunc('hour', gpu_metrics.time)").label('hour'),
+            hour_bucket.label('hour'),
             func.avg(GPUMetric.utilization_pct).label('avg_util'),
             func.avg(GPUMetric.memory_used_mb).label('avg_mem'),
             func.avg(GPU.memory_total_mb).label('avg_total_mem')
         )
         .join(GPU, GPUMetric.gpu_id == GPU.id)
         .where(GPUMetric.time >= since)
-        .group_by(literal_column('hour'))
-        .order_by(literal_column('hour'))
+        .group_by(hour_bucket)
+        .order_by(hour_bucket)
     )
 
     items = []
@@ -160,8 +165,11 @@ async def get_usage_trend(
         avg_total_mem = float(row.avg_total_mem or 0)
         avg_mem = float(row.avg_mem or 0)
         mem_util = (avg_mem / avg_total_mem * 100) if avg_total_mem > 0 else 0
+        timestamp = row.hour
+        if isinstance(timestamp, str):
+            timestamp = datetime.fromisoformat(timestamp)
         items.append(UsageTrendItem(
-            timestamp=row.hour,
+            timestamp=timestamp,
             avg_utilization=round(float(row.avg_util or 0), 2),
             total_memory_used_gb=round(avg_mem / 1024, 2),
             memory_utilization_pct=round(mem_util, 2)
